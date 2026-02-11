@@ -78,14 +78,25 @@
 
 <script>
 (() => {
-  // --- Настройки "бизнеса"
-  const revenuePerDay = 300000; // ₽/день
+  // --- Настройки бизнеса
+  const revenuePerDay = 300000;               // ₽/день
   const revenuePerMinute = revenuePerDay / (24 * 60); // ₽/мин простоя
 
-  // --- Данные сценария (3 этапа + финалы)
+  // --- Усиление последствий для "плохих" решений
+  // downtimeMult: увеличивает простой (=> прямые потери)
+  // repMult: увеличивает репутационный урон
+  // churnRatePerStep: добавляет "скрытую стоимость" (отток/падение конверсии) как долю дневной выручки за шаг
+  const SEVERITY = {
+    good:     { downtimeMult: 1.0, repMult: 1.0, churnRatePerStep: 0.000 }, // 0%
+    ok:       { downtimeMult: 1.1, repMult: 1.15, churnRatePerStep: 0.010 }, // 1%
+    bad:      { downtimeMult: 1.35, repMult: 1.60, churnRatePerStep: 0.035 }, // 3.5%
+    terrible: { downtimeMult: 1.70, repMult: 2.10, churnRatePerStep: 0.070 }  // 7%
+  };
+
+  // --- Сценарий
   const nodes = {
     start: {
-      title: "10:02. Мониторинг орёт",
+      title: "10:02. Мониторинг",
       text:
 `🔺 CPU 95%
 🔺 Запросов в 20 раз больше за 5 минут
@@ -96,7 +107,8 @@
       choices: [
         {
           label: "Перезапущу сервер",
-          desc: "Быстро, «на авось»",
+          desc: "Быстро, но не всегда помогает",
+          severity: "bad",
           effect: { minutes: 10, downtime: 2, rep: 6, lossExtra: 0 },
           feedback: {
             badge: "📉 Плохо",
@@ -107,9 +119,10 @@
         {
           label: "Подожду, может само пройдёт",
           desc: "Ничего не делаю",
+          severity: "terrible",
           effect: { minutes: 10, downtime: 10, rep: 12, lossExtra: 0 },
           feedback: {
-            badge: "⛔ Риск",
+            badge: "⛔ Очень плохо",
             text: "За 10 минут пользователи продолжают получать ошибки. DDoS редко «сам проходит». Чем дольше ждёте — тем дороже."
           },
           next: "stage2_worse"
@@ -117,6 +130,7 @@
         {
           label: "Проверю источники трафика и логи",
           desc: "Диагностика перед действиями",
+          severity: "good",
           effect: { minutes: 10, downtime: 1, rep: 2, lossExtra: 0 },
           feedback: {
             badge: "✅ Верно",
@@ -139,15 +153,17 @@
         {
           label: "Начну блокировать IP вручную",
           desc: "Запрещаю подозрительные адреса",
+          severity: "bad",
           effect: { minutes: 10, downtime: 4, rep: 8, lossExtra: 0 },
-          feedback: { badge: "📉 Слабо", text: "Вы заблокировали сотни IP — появились тысячи новых. При распределённой атаке IP быстро меняются." },
+          feedback: { badge: "📉 Плохо", text: "Вы заблокировали сотни IP — появились тысячи новых. При распределённой атаке IP быстро меняются." },
           next: "stage3_secondwave"
         },
         {
           label: "Проведу диагностику (страны, user-agent, частота)",
           desc: "Теперь собираю признаки атаки",
+          severity: "ok",
           effect: { minutes: 10, downtime: 2, rep: 4, lossExtra: 0 },
-          feedback: { badge: "✅ Норм", text: "Поздновато, но вы собрали признаки: повторяющиеся GET на одну страницу, одинаковые user-agent, всплеск по ASN." },
+          feedback: { badge: "🟡 Норм", text: "Поздновато, но вы собрали признаки: повторяющиеся GET на одну страницу, одинаковые user-agent, всплеск по ASN." },
           next: "stage2_confirmed"
         }
       ]
@@ -165,6 +181,7 @@
         {
           label: "Подключу CDN",
           desc: "Кэш + базовая фильтрация",
+          severity: "ok",
           effect: { minutes: 10, downtime: 6, rep: 10, lossExtra: 0 },
           feedback: { badge: "🟡 Частично", text: "Часть трафика отсеялась/закэшировалась, но L7-атака продолжает пробиваться." },
           next: "stage3_secondwave"
@@ -172,6 +189,7 @@
         {
           label: "Включу WAF + rate limiting",
           desc: "Режу ботов по поведению",
+          severity: "good",
           effect: { minutes: 10, downtime: 3, rep: 6, lossExtra: 0 },
           feedback: { badge: "✅ Хорошо", text: "Подозрительные запросы получают 429, боты теряют эффективность. Сайт стабилизируется, но возможна вторая волна." },
           next: "stage3_secondwave"
@@ -179,7 +197,8 @@
         {
           label: "Масштабирую сервер (больше CPU/инстансов)",
           desc: "Покупаю мощность",
-          effect: { minutes: 10, downtime: 5, rep: 9, lossExtra: 5000 },
+          severity: "bad",
+          effect: { minutes: 10, downtime: 5, rep: 9, lossExtra: 12000 },
           feedback: { badge: "🟠 Дорого", text: "Вы выиграли немного времени, но атакующий может масштабироваться быстрее. Плюс лишние расходы на инфраструктуру." },
           next: "stage3_secondwave"
         }
@@ -198,13 +217,15 @@
         {
           label: "Заблокирую IP вручную",
           desc: "Чёрные списки",
+          severity: "bad",
           effect: { minutes: 10, downtime: 3, rep: 6, lossExtra: 0 },
-          feedback: { badge: "📉 Слабо", text: "IP меняются, боты живут дальше. Это может помочь точечно, но не как основная стратегия." },
+          feedback: { badge: "📉 Плохо", text: "IP меняются, боты живут дальше. Это может помочь точечно, но не как основная стратегия." },
           next: "stage3_secondwave"
         },
         {
           label: "CDN + кэширование статики",
           desc: "Разгружаю сервер",
+          severity: "ok",
           effect: { minutes: 10, downtime: 2, rep: 3, lossExtra: 0 },
           feedback: { badge: "🟡 Неплохо", text: "CDN снимает часть нагрузки, но «умные» L7-боты могут пробиваться к динамике." },
           next: "stage3_secondwave"
@@ -212,8 +233,9 @@
         {
           label: "WAF + rate limiting + правила на URL",
           desc: "Режу аномалии и частоту",
+          severity: "good",
           effect: { minutes: 10, downtime: 1, rep: 1, lossExtra: 0 },
-          feedback: { badge: "✅ Отлично", text: "Фильтрация поведения уменьшает влияние L7. Вероятность падения резко ниже." },
+          feedback: { badge: "✅ Отлично", text: "Фильтрация поведения резко уменьшает влияние L7. Вероятность падения заметно ниже." },
           next: "stage3_secondwave"
         }
       ]
@@ -231,13 +253,15 @@
         {
           label: "Увеличу мощность сервера",
           desc: "Больше ресурсов",
-          effect: { minutes: 10, downtime: 4, rep: 8, lossExtra: 7000 },
+          severity: "bad",
+          effect: { minutes: 10, downtime: 4, rep: 8, lossExtra: 15000 },
           feedback: { badge: "🟠 Временное", text: "Даёт передышку, но атакующий может усилить поток. Платите больше — а риск остаётся." },
           next: "final_mid"
         },
         {
           label: "Подключу анти-DDoS (Anycast/скраббинг)",
           desc: "Фильтрация до сервера",
+          severity: "good",
           effect: { minutes: 10, downtime: 1, rep: 2, lossExtra: 0 },
           feedback: { badge: "✅ Лучшее", text: "Трафик очищается на стороне провайдера/сети, до вашего сервера доходит «нормальный» поток." },
           next: "final_good"
@@ -245,8 +269,9 @@
         {
           label: "Ничего — переживём",
           desc: "Надеюсь, само закончится",
+          severity: "terrible",
           effect: { minutes: 10, downtime: 10, rep: 15, lossExtra: 0 },
-          feedback: { badge: "⛔ Плохо", text: "SYN flood быстро кладёт коннекты. Пользователи массово уходят к конкурентам." },
+          feedback: { badge: "⛔ Очень плохо", text: "SYN flood быстро кладёт коннекты. Пользователи массово уходят к конкурентам." },
           next: "final_bad"
         }
       ]
@@ -258,7 +283,7 @@
 `Вы быстро диагностировали проблему, включили фильтрацию и вынесли защиту «на периметр».
 
 Итог: минимальные потери, сайт работал большую часть времени.`,
-      tip: "Вывод: стратегия — диагностика + фильтрация + защита до инфраструктуры.",
+      tip: "Вывод: диагностика + фильтрация + защита до инфраструктуры.",
       isFinal: true
     },
     final_mid: {
@@ -288,7 +313,9 @@
     downtime: 0,
     rep: 0,
     loss: 0,
-    history: [] // для кнопки "Назад"
+    _extras: 0,     // прямые доп.расходы (инфра/аварийка)
+    _churn: 0,      // "скрытые" потери от оттока/снижения конверсии
+    history: []
   };
 
   const root = document.getElementById("ddosSim");
@@ -310,12 +337,11 @@
     return Math.max(0, Math.round(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
   }
 
+  function clamp(n, a, b){ return Math.max(a, Math.min(b, n)); }
+
   function recalcLoss(){
-    // Потери считаем только от простоя + возможные "extra" расходы (в loss уже добавляем extras)
     const downtimeLoss = state.downtime * revenuePerMinute;
-    // state.loss хранит extras + downtime? сделаем так: loss = downtimeLoss + extrasAccum
-    const extras = state._extras || 0;
-    state.loss = downtimeLoss + extras;
+    state.loss = downtimeLoss + (state._extras || 0) + (state._churn || 0);
   }
 
   function renderStats(){
@@ -323,13 +349,13 @@
     ui.statMinutes.textContent = state.minutes;
     ui.statDowntime.textContent = state.downtime;
     ui.statLoss.textContent = formatMoney(state.loss);
-    ui.statRep.textContent = Math.min(100, state.rep);
+    ui.statRep.textContent = clamp(state.rep, 0, 100);
   }
 
   function renderNode(){
     const node = nodes[state.nodeId];
-    // Заголовок сцены
-    ui.scene.innerHTML = `<div class="ddos-scene-title" style="font-weight:800;margin-bottom:6px">${node.title}</div>
+
+    ui.scene.innerHTML = `<div style="font-weight:800;margin-bottom:6px">${node.title}</div>
                           <div style="white-space:pre-line">${node.text}</div>`;
 
     ui.tip.textContent = node.tip || "";
@@ -341,20 +367,22 @@
     ui.btnBack.disabled = state.history.length === 0;
 
     if (node.isFinal){
+      const rep = clamp(state.rep, 0, 100);
       ui.choices.innerHTML = `
         <div class="ddos-feedback" style="background:#f6fff6;border-color:#d7f5d7">
           <span class="ddos-badge">🏁 Итог</span>
           <strong>Потери:</strong> ₽ ${formatMoney(state.loss)} ·
           <strong>Простой:</strong> ${state.downtime} мин ·
-          <strong>Репутационный урон:</strong> ${Math.min(100,state.rep)}/100
-          <div style="margin-top:8px;color:#333">Хотите — вставьте этот блок в статью и попросите читателя «пройти» инцидент.</div>
+          <strong>Репутационный урон:</strong> ${rep}/100
+          <div style="margin-top:8px;color:#333">
+            <strong>Важно:</strong> «Скрытые» потери учитывают отток/падение конверсии после плохих решений во время инцидента.
+          </div>
         </div>
       `;
       ui.btnNext.disabled = true;
       return;
     }
 
-    // Рендер вариантов
     node.choices.forEach((c, idx) => {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -369,27 +397,55 @@
   let selectedIndex = null;
   let pendingNext = null;
 
+  function computeAppliedEffect(choice){
+    const sevKey = choice.severity || "ok";
+    const s = SEVERITY[sevKey] || SEVERITY.ok;
+
+    const base = choice.effect;
+
+    // Усиление для плохих вариантов
+    const downtime = Math.round(base.downtime * s.downtimeMult);
+    const rep = Math.round(base.rep * s.repMult);
+
+    // "Скрытая стоимость" — доля дневной выручки за каждый шаг, зависит от severity
+    // Например, terrible добавляет заметный долгосрочный хвост из-за недоверия/оттока.
+    const churn = Math.round(revenuePerDay * s.churnRatePerStep);
+
+    const lossExtra = base.lossExtra || 0;
+
+    return {
+      minutes: base.minutes,
+      downtime,
+      rep,
+      lossExtra,
+      churn,
+      sevKey
+    };
+  }
+
   function selectChoice(idx){
     const node = nodes[state.nodeId];
     const choice = node.choices[idx];
     selectedIndex = idx;
     pendingNext = choice.next;
 
-    // UI highlight
     [...ui.choices.querySelectorAll(".ddos-choice")].forEach((el, i) => {
       el.setAttribute("aria-pressed", i === idx ? "true" : "false");
     });
 
-    // Показать фидбек и применить эффекты (однократно, но пока "Дальше" не нажали — не фиксируем в историю)
+    const applied = computeAppliedEffect(choice);
+
     ui.feedback.hidden = false;
     ui.feedback.innerHTML = `
       <span class="ddos-badge">${choice.feedback.badge}</span>
       <span>${choice.feedback.text}</span>
       <div style="margin-top:8px;color:#333">
         <strong>Эффект:</strong>
-        +${choice.effect.minutes} мин, простой +${choice.effect.downtime} мин,
-        репутационный урон +${choice.effect.rep}
-        ${choice.effect.lossExtra ? `, доп.расходы ₽ ${formatMoney(choice.effect.lossExtra)}` : ""}
+        +${applied.minutes} мин,
+        простой +${applied.downtime} мин,
+        репутационный урон +${applied.rep}
+        ${applied.lossExtra ? `, доп.расходы ₽ ${formatMoney(applied.lossExtra)}` : ""}
+        ${applied.churn ? `, скрытые потери ₽ ${formatMoney(applied.churn)}` : ""}
       </div>
     `;
 
@@ -400,23 +456,23 @@
     const node = nodes[state.nodeId];
     if (selectedIndex == null) return;
     const choice = node.choices[selectedIndex];
+    const applied = computeAppliedEffect(choice);
 
-    // Сохранить снимок для "Назад"
     state.history.push({
       nodeId: state.nodeId,
       minutes: state.minutes,
       downtime: state.downtime,
       rep: state.rep,
-      extras: state._extras || 0
+      extras: state._extras || 0,
+      churn: state._churn || 0
     });
 
-    // Применить эффекты
-    state.minutes += choice.effect.minutes;
-    state.downtime += choice.effect.downtime;
-    state.rep += choice.effect.rep;
-    state._extras = (state._extras || 0) + (choice.effect.lossExtra || 0);
+    state.minutes += applied.minutes;
+    state.downtime += applied.downtime;
+    state.rep += applied.rep;
+    state._extras = (state._extras || 0) + (applied.lossExtra || 0);
+    state._churn  = (state._churn  || 0) + (applied.churn || 0);
 
-    // Переход
     state.nodeId = pendingNext;
     selectedIndex = null;
     pendingNext = null;
@@ -428,11 +484,14 @@
   function goBack(){
     const prev = state.history.pop();
     if (!prev) return;
+
     state.nodeId = prev.nodeId;
     state.minutes = prev.minutes;
     state.downtime = prev.downtime;
     state.rep = prev.rep;
     state._extras = prev.extras;
+    state._churn = prev.churn;
+
     selectedIndex = null;
     pendingNext = null;
 
@@ -447,7 +506,9 @@
     state.rep = 0;
     state.loss = 0;
     state._extras = 0;
+    state._churn = 0;
     state.history = [];
+
     selectedIndex = null;
     pendingNext = null;
 
@@ -455,12 +516,11 @@
     renderNode();
   }
 
-  // --- Кнопки
   ui.btnNext.addEventListener("click", applyChoiceAndGoNext);
   ui.btnBack.addEventListener("click", goBack);
   ui.btnReset.addEventListener("click", resetAll);
 
-  // init
   resetAll();
 })();
 </script>
+
